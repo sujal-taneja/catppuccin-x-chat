@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Catppuccin for X Chat
 // @namespace    https://github.com/sujal-taneja/catppuccin-x-chat
-// @version      1.0.1
+// @version      1.0.2
 // @description  themes x chat with your catppuccin twitter stylus flavor and accent
 // @author       sujal-taneja
 // @license      MIT
@@ -20,9 +20,21 @@
 
   const STYLE_ID = "ctp-xchat-bridge";
   const trackedRoots = new Set();
+  const supportsAdopted =
+    typeof CSSStyleSheet === "function" &&
+    typeof CSSStyleSheet.prototype.replaceSync === "function" &&
+    "adoptedStyleSheets" in ShadowRoot.prototype;
+  let sharedSheet = null;
+  let appliedSheetCSS = "";
   let lastFingerprint = "";
   let cachedCSS = "";
   let cachedScheme = "";
+
+  function getSharedSheet() {
+    if (!supportsAdopted) return null;
+    if (!sharedSheet) sharedSheet = new CSSStyleSheet();
+    return sharedSheet;
+  }
 
   // Core --x-* token names (needed in Firefox, where getComputedStyle() doesn't
   // enumerate custom properties via numeric indices).
@@ -278,6 +290,23 @@
         xchatRoot.setAttribute("data-theme", cachedScheme);
       }
     }
+
+    const sheet = getSharedSheet();
+    if (sheet) {
+      if (appliedSheetCSS !== css) {
+        sheet.replaceSync(css);
+        appliedSheetCSS = css;
+      }
+      const sheets = shadowRoot.adoptedStyleSheets;
+      if (sheets[sheets.length - 1] !== sheet) {
+        shadowRoot.adoptedStyleSheets = [
+          ...sheets.filter((s) => s !== sheet),
+          sheet,
+        ];
+      }
+      return;
+    }
+
     let styleEl = shadowRoot.getElementById(STYLE_ID);
     if (!styleEl) {
       styleEl = document.createElement("style");
@@ -291,6 +320,13 @@
 
   function removeFromRoot(shadowRoot) {
     if (!shadowRoot) return;
+    if (sharedSheet && "adoptedStyleSheets" in shadowRoot) {
+      if (shadowRoot.adoptedStyleSheets.includes(sharedSheet)) {
+        shadowRoot.adoptedStyleSheets = shadowRoot.adoptedStyleSheets.filter(
+          (s) => s !== sharedSheet
+        );
+      }
+    }
     const styleEl = shadowRoot.getElementById(STYLE_ID);
     if (styleEl) styleEl.remove();
   }
@@ -299,6 +335,10 @@
     const live = getLiveRoots();
     if (live.length === 0) return;
     const css = buildBridgeCSS(force);
+    if (!css && sharedSheet && appliedSheetCSS) {
+      sharedSheet.replaceSync("");
+      appliedSheetCSS = "";
+    }
     for (const sr of live) {
       if (css) {
         applyToRoot(sr, css);
