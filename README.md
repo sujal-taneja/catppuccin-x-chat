@@ -9,7 +9,8 @@
 
 <p align="center">
   <a href="https://github.com/sujal-taneja/catppuccin-x-chat/issues"><img src="https://img.shields.io/github/issues/sujal-taneja/catppuccin-x-chat?colorA=363a4f&colorB=f5a97f&style=for-the-badge" alt="issues"/></a>
-  <a href="https://raw.githubusercontent.com/sujal-taneja/catppuccin-x-chat/main/catppuccin-x-chat.user.js"><img src="https://img.shields.io/badge/userscript-install-cba6f7?colorA=363a4f&style=for-the-badge" alt="install userscript"/></a>
+  <a href="https://greasyfork.org/en/scripts/610632-catppuccin-for-x-chat"><img src="https://img.shields.io/badge/greasyfork-install-a6e3a1?colorA=363a4f&style=for-the-badge" alt="install on greasyfork"/></a>
+  <a href="https://raw.githubusercontent.com/sujal-taneja/catppuccin-x-chat/main/catppuccin-x-chat.user.js"><img src="https://img.shields.io/badge/github-install-cba6f7?colorA=363a4f&style=for-the-badge" alt="install from github"/></a>
 </p>
 
 <br/>
@@ -22,7 +23,7 @@
 
 1. install [stylus](https://add0n.com/stylus.html) ([firefox](https://addons.mozilla.org/firefox/addon/styl-us/) / [chrome](https://chromewebstore.google.com/detail/stylus/clngdbkpkpeebahjckkjfobafhncgmne)) and the [catppuccin twitter userstyle](https://github.com/catppuccin/userstyles/raw/main/styles/twitter/catppuccin.user.less) (`v2026.12.11`+).
 2. install [violentmonkey](https://violentmonkey.github.io/get-it/) or [tampermonkey](https://www.tampermonkey.net/).
-3. click **[install catppuccin-x-chat.user.js](https://raw.githubusercontent.com/sujal-taneja/catppuccin-x-chat/main/catppuccin-x-chat.user.js)**, confirm, and refresh [x.com/i/chat](https://x.com/i/chat).
+3. install the script from **[greasyfork](https://greasyfork.org/en/scripts/610632-catppuccin-for-x-chat)** (or directly from **[github](https://raw.githubusercontent.com/sujal-taneja/catppuccin-x-chat/main/catppuccin-x-chat.user.js)**), confirm, and refresh [x.com/i/chat](https://x.com/i/chat).
 
 switching flavors (latte, frappé, macchiato, mocha) or accent colors in stylus updates x chat automatically.
 
