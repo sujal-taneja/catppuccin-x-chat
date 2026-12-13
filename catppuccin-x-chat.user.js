@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Catppuccin for X Chat
 // @namespace    https://github.com/sujal-taneja/catppuccin-x-chat
-// @version      1.0.0
+// @version      1.0.1
 // @description  themes x chat with your catppuccin twitter stylus flavor and accent
 // @author       sujal-taneja
 // @license      MIT
@@ -22,6 +22,7 @@
   const trackedRoots = new Set();
   let lastFingerprint = "";
   let cachedCSS = "";
+  let cachedScheme = "";
 
   // Core --x-* token names (needed in Firefox, where getComputedStyle() doesn't
   // enumerate custom properties via numeric indices).
@@ -165,14 +166,24 @@
       const prop = rootStyle[i];
       if (prop.startsWith("--x-")) names.add(prop);
     }
+    // Firefox future-proofing: discover any new --x-* tokens from Stylus stylesheets
+    for (const el of document.querySelectorAll('style.stylus, style[id^="stylus-"]')) {
+      const text = el.textContent;
+      if (!text) continue;
+      for (const m of text.matchAll(/--x-[a-zA-Z0-9-]+/g)) {
+        names.add(m[0]);
+      }
+    }
     return names;
   }
 
   function buildBridgeCSS(force = false) {
     const rootStyle = getComputedStyle(document.documentElement);
 
-    // Fast-path: skip reading ~280 tokens if theme & accent haven't changed
-    const fingerprint = `${rootStyle.getPropertyValue("--x-bg-primary").trim()}|${rootStyle.getPropertyValue("--x-fg-brand").trim()}|${rootStyle.getPropertyValue("--x-fg-primary").trim()}`;
+    const scheme = rootStyle.colorScheme === "light" ? "light" : rootStyle.colorScheme === "dark" ? "dark" : "";
+
+    // Fast-path: skip reading ~280 tokens if theme, accent & color-scheme haven't changed
+    const fingerprint = `${rootStyle.getPropertyValue("--x-bg-primary").trim()}|${rootStyle.getPropertyValue("--x-fg-brand").trim()}|${rootStyle.getPropertyValue("--x-fg-primary").trim()}|${scheme}`;
     if (!force && cachedCSS && fingerprint === lastFingerprint) {
       return cachedCSS;
     }
@@ -183,7 +194,14 @@
       if (val) decls.push(`${prop}: ${val};`);
     }
 
-    if (decls.length === 0) return "";
+    if (decls.length === 0) {
+      lastFingerprint = "";
+      cachedCSS = "";
+      cachedScheme = "";
+      return "";
+    }
+
+    cachedScheme = scheme;
 
     decls.push("--chat-accent-gray: var(--x-fg-tertiary);");
     decls.push("--chat-theme-dark-received-bubble: var(--x-bg-tertiary);");
@@ -216,8 +234,50 @@
     return cachedCSS;
   }
 
+  function isXChatRoot(sr) {
+    try {
+      return Boolean(sr && sr.querySelector("[data-xchat-root]"));
+    } catch {
+      return false;
+    }
+  }
+
+  function getLiveRoots() {
+    const live = [];
+    for (const ref of trackedRoots) {
+      const sr = ref.deref();
+      if (sr && sr.host && sr.host.isConnected && isXChatRoot(sr)) {
+        live.push(sr);
+      } else {
+        trackedRoots.delete(ref);
+      }
+    }
+    return live;
+  }
+
+  function trackIfXChat(sr) {
+    if (!sr || !isXChatRoot(sr)) return false;
+    for (const ref of trackedRoots) {
+      if (ref.deref() === sr) return true;
+    }
+    trackedRoots.add(new WeakRef(sr));
+    if (cachedCSS) {
+      applyToRoot(sr, cachedCSS);
+    } else {
+      scheduleSync(0);
+    }
+    return true;
+  }
+
   function applyToRoot(shadowRoot, css) {
     if (!shadowRoot || !css) return;
+    // Sync data-theme with Stylus flavor's color-scheme (fixes Dark Flavor = Latte, etc.)
+    if (cachedScheme) {
+      const xchatRoot = shadowRoot.querySelector("[data-xchat-root]");
+      if (xchatRoot && xchatRoot.getAttribute("data-theme") !== cachedScheme) {
+        xchatRoot.setAttribute("data-theme", cachedScheme);
+      }
+    }
     let styleEl = shadowRoot.getElementById(STYLE_ID);
     if (!styleEl) {
       styleEl = document.createElement("style");
@@ -229,85 +289,133 @@
     }
   }
 
+  function removeFromRoot(shadowRoot) {
+    if (!shadowRoot) return;
+    const styleEl = shadowRoot.getElementById(STYLE_ID);
+    if (styleEl) styleEl.remove();
+  }
+
   function syncAll(force = false) {
-    if (trackedRoots.size === 0) return;
+    const live = getLiveRoots();
+    if (live.length === 0) return;
     const css = buildBridgeCSS(force);
-    if (!css) return;
-    for (const sr of trackedRoots) {
-      if (sr.host && sr.host.isConnected) {
+    for (const sr of live) {
+      if (css) {
         applyToRoot(sr, css);
       } else {
-        trackedRoots.delete(sr);
+        removeFromRoot(sr);
       }
     }
   }
 
   let syncTimer = null;
-  function scheduleSync(delay = 150) {
-    if (syncTimer !== null) return;
+  function scheduleSync(delay = 200) {
+    if (syncTimer !== null || trackedRoots.size === 0) return;
     syncTimer = setTimeout(() => {
       syncTimer = null;
       syncAll();
     }, delay);
   }
 
-  // Hook attachShadow so we catch X Chat shadow roots as soon as they mount
+  // Hook attachShadow safely; only track roots that actually mount X Chat
   const origAttachShadow = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (init) {
     const sr = origAttachShadow.call(this, init);
     if (init && init.mode === "open") {
-      trackedRoots.add(sr);
-      // Apply immediately if we already have cached CSS, otherwise schedule
-      if (cachedCSS) {
-        applyToRoot(sr, cachedCSS);
-      } else {
-        scheduleSync(0);
+      try {
+        queueMicrotask(() => {
+          if (!sr.host || !sr.host.isConnected) return;
+          if (!trackIfXChat(sr)) {
+            setTimeout(() => {
+              if (!sr.host || !sr.host.isConnected) return;
+              if (!trackIfXChat(sr)) {
+                setTimeout(() => {
+                  if (sr.host && sr.host.isConnected) trackIfXChat(sr);
+                }, 250);
+              }
+            }, 50);
+          }
+        });
+      } catch {
+        // Never break host page attachShadow
       }
     }
     return sr;
   };
 
-  function isStylesheetNode(node) {
-    if (node.nodeType !== 1) return false;
-    const tag = node.tagName;
-    return tag === "STYLE" || (tag === "LINK" && node.rel === "stylesheet");
+  function isStylusNode(node) {
+    if (!node || node.nodeType !== 1 || node.tagName !== "STYLE") return false;
+    return (
+      node.classList.contains("stylus") ||
+      (typeof node.id === "string" && node.id.startsWith("stylus-"))
+    );
   }
 
-  // Re-sync only when theme attributes or stylesheets actually change
+  const watchedStylusNodes = new WeakSet();
+  function watchStylusNode(node) {
+    if (!isStylusNode(node) || watchedStylusNodes.has(node)) return;
+    watchedStylusNodes.add(node);
+    const obs = new MutationObserver(() => scheduleSync(150));
+    obs.observe(node, { childList: true, characterData: true, subtree: true });
+  }
+
+  // Re-sync only when theme attributes or Stylus stylesheets actually change
   function startObservers() {
-    const rootObserver = new MutationObserver(() => scheduleSync(150));
+    for (const el of document.querySelectorAll('style.stylus, style[id^="stylus-"]')) {
+      watchStylusNode(el);
+    }
+
+    const rootObserver = new MutationObserver((mutations) => {
+      let shouldSync = false;
+      for (const m of mutations) {
+        if (m.type === "attributes") {
+          shouldSync = true;
+          continue;
+        }
+        for (const n of m.addedNodes) {
+          if (isStylusNode(n)) {
+            watchStylusNode(n);
+            shouldSync = true;
+          }
+        }
+        for (const n of m.removedNodes) {
+          if (isStylusNode(n)) shouldSync = true;
+        }
+      }
+      if (shouldSync) scheduleSync(200);
+    });
     rootObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["data-theme", "class"],
+      childList: true,
     });
 
     if (document.head) {
       const headObserver = new MutationObserver((mutations) => {
+        let shouldSync = false;
         for (const m of mutations) {
           for (const n of m.addedNodes) {
-            if (isStylesheetNode(n)) {
-              scheduleSync(150);
-              return;
+            if (isStylusNode(n)) {
+              watchStylusNode(n);
+              shouldSync = true;
             }
           }
           for (const n of m.removedNodes) {
-            if (isStylesheetNode(n)) {
-              scheduleSync(150);
-              return;
-            }
+            if (isStylusNode(n)) shouldSync = true;
           }
         }
+        if (shouldSync) scheduleSync(200);
       });
       headObserver.observe(document.head, { childList: true });
     }
 
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    if (mq.addEventListener) mq.addEventListener("change", () => scheduleSync(150));
+    if (mq.addEventListener) mq.addEventListener("change", () => scheduleSync(200));
 
-    // Only scan the DOM if attachShadow missed any pre-existing roots
+    // Only scan the DOM if attachShadow missed any pre-existing X Chat roots
     if (trackedRoots.size === 0) {
       for (const el of document.querySelectorAll("div")) {
-        if (el.shadowRoot) trackedRoots.add(el.shadowRoot);
+        if (el.shadowRoot) trackIfXChat(el.shadowRoot);
       }
     }
     scheduleSync(0);
